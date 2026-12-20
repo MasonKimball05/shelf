@@ -28,9 +28,14 @@ transcoding, because mpv on the Mac side plays nearly every format.
 
 ## Security
 
-- **No path from a request ever touches the disk.** Streams are served by ID only,
+- **No path from a request ever touches the disk.** Files are served by ID only,
   and browsing uses the path purely as an index lookup, so `../` traversal is
   impossible by construction. Symlinks and junctions inside the library are not followed.
+- **Uploads are off unless you name a folder for them.** A request can only suggest
+  a file name. Shelf decides the folder, strips anything that could point elsewhere
+  (separators, drive letters, alternate streams, device names), takes media and
+  subtitle files only, and never replaces a file that's there. An upload that's cut
+  off leaves nothing behind.
 - **Links can't be forged, extended or redirected** to another file: the HMAC
   covers the file ID and the expiry, and is checked in constant time. A link that
   leaks into a history or log stops working when it expires.
@@ -53,14 +58,17 @@ transcoding, because mpv on the Mac side plays nearly every format.
   "public_url": "http://my-desktop:8095",
   "roots": [
     { "name": "Movies", "path": "D:\\Media\\Movies" },
-    { "name": "Music",  "path": "D:\\Media\\Music" }
+    { "name": "Music",  "path": "D:\\Media\\Music" },
+    { "name": "Downloads", "path": "D:\\Media\\Downloads" }
   ],
+  "uploads": "Downloads",
   "link_ttl_hours": 12,
   "rescan_minutes": 30
 }
 ```
 
-Optional: `"data_dir"` (thumbnail cache and `progress.json`; default: a `data`
+Optional: `"uploads"` names the root that Media Player's **Send to Library** saves
+into (leave it out to turn uploads off), `"data_dir"` (thumbnail cache and `progress.json`; default: a `data`
 folder next to the config) and `"ffmpeg"` (path to `ffmpeg.exe`; default: found
 on PATH). Install ffmpeg on the desktop with `winget install Gyan.FFmpeg`, then
 restart shelf from homebase; the log says "thumbnails off" when it can't find it.
@@ -90,6 +98,7 @@ GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o s
 | POST | `/api/rescan` | token |
 | GET | `/api/thumb?id=` | token: a video's poster frame (JPEG), 404 for audio or without ffmpeg |
 | POST | `/api/progress` | token: `{"id", "position", "duration"}` in seconds |
+| PUT | `/api/upload?name=` | token: the body is the file; 409 if the name is taken, 404 if uploads are off |
 | GET | `/stream/{id}/{name}?exp=&sig=` | signature |
 | GET | `/` | none: says shelf is running, nothing else |
 | GET | `/healthz` | none (for homebase) |

@@ -7,6 +7,7 @@
     { "name": "Music", "path": "D:\\Media\\Music" },
     { "name": "Downloads", "path": "D:\\Media\\Downloads" }
   ],
+  "uploads": "Downloads",
   "link_ttl_hours": 12,
   "rescan_minutes": 30
 }

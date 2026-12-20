@@ -64,6 +64,9 @@ type File struct {
 type Library struct {
 	roots []Root
 
+	scanning  sync.Mutex // one scan at a time, so an older one can't finish last
+	receiving sync.Mutex // see Receive
+
 	mu      sync.RWMutex
 	byID    map[string]*File
 	byDir   map[string][]*File // key: root + "/" + dir
@@ -84,6 +87,8 @@ func ID(root, rel string) string {
 
 // Scan walks every root and replaces the index. Unreadable folders are skipped.
 func (l *Library) Scan() error {
+	l.scanning.Lock()
+	defer l.scanning.Unlock()
 	byID := map[string]*File{}
 	byDir := map[string][]*File{}
 	dirs := map[string][]string{}

@@ -7,6 +7,7 @@
 //	POST /api/rescan                   rescan the folders     (token required)
 //	GET  /api/thumb?id=                a video's poster frame (token required)
 //	POST /api/progress                 save a resume position (token required)
+//	PUT  /api/upload?name=             add a file             (token required)
 //	GET  /stream/{id}/{name}?exp&sig   the file, with seeking (signature required)
 //	GET  /healthz                      for homebase
 package server
@@ -40,7 +41,11 @@ type Server struct {
 
 	thumbs   *thumbs.Maker   // nil when ffmpeg isn't installed
 	progress *progress.Store // nil disables resume-across-devices
+	uploads  string          // the root uploads go into; "" turns them off
 }
+
+// maxUpload is far above any real film. It's there so a runaway client can't fill the disk.
+const maxUpload = 100 << 30
 
 func New(lib *library.Library, signer *Signer, token, publicURL string) *Server {
 	return &Server{lib: lib, signer: signer, token: token, public: strings.TrimRight(publicURL, "/")}
@@ -52,6 +57,9 @@ func (s *Server) SetThumbnails(m *thumbs.Maker) { s.thumbs = m }
 // SetProgress turns on saved positions: /api/progress, and a "position" on
 // files in browse, search and link responses.
 func (s *Server) SetProgress(p *progress.Store) { s.progress = p }
+
+// SetUploads turns on /api/upload, saving into the top of the named root.
+func (s *Server) SetUploads(root string) { s.uploads = root }
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -69,6 +77,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/rescan", s.auth(s.handleRescan))
 	mux.Handle("GET /api/thumb", s.auth(s.handleThumb))
 	mux.Handle("POST /api/progress", s.auth(s.handleProgress))
+	mux.Handle("PUT /api/upload", s.auth(s.handleUpload))
 	mux.HandleFunc("GET /stream/{id}/{name}", s.handleStream)
 	return headers(mux)
 }
@@ -87,7 +96,11 @@ func (s *Server) auth(next http.HandlerFunc) http.Handler {
 
 func (s *Server) handleRoots(w http.ResponseWriter, r *http.Request) {
 	files, scanned := s.lib.Stats()
-	writeJSON(w, http.StatusOK, map[string]any{"roots": s.lib.Roots(), "files": files, "scanned_at": scanned})
+	out := map[string]any{"roots": s.lib.Roots(), "files": files, "scanned_at": scanned}
+	if s.uploads != "" {
+		out["uploads"] = s.uploads // tells clients they can offer it
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // fileOut is a library file plus where playback last stopped, if anywhere.
@@ -227,6 +240,32 @@ func (s *Server) handleProgress(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleUpload saves the request body as a new file. The name is the only thing taken
+// from the request: where it goes is fixed by the config.
+func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
+	if s.uploads == "" {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "uploads aren't turned on"})
+		return
+	}
+	if r.ContentLength <= 0 || r.ContentLength > maxUpload {
+		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "the size must be known, and under 100 GB"})
+		return
+	}
+	f, err := s.lib.Receive(s.uploads, r.URL.Query().Get("name"), http.MaxBytesReader(w, r.Body, maxUpload), r.ContentLength)
+	switch {
+	case errors.Is(err, library.ErrBadName):
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+	case errors.Is(err, library.ErrExists):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+	case err != nil:
+		log.Printf("upload: %v", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "couldn't save the file"})
+	default:
+		log.Printf("received %s (%d bytes)", f.Rel, f.Size)
+		writeJSON(w, http.StatusCreated, f)
+	}
 }
 
 func (s *Server) handleRescan(w http.ResponseWriter, r *http.Request) {

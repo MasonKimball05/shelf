@@ -20,6 +20,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"time"
 
@@ -40,6 +41,8 @@ type config struct {
 	DataDir string `json:"data_dir"`
 	// FFmpeg is the path to ffmpeg, for thumbnails. Default: found on PATH.
 	FFmpeg string `json:"ffmpeg"`
+	// Uploads is the name of the root Media Player can add files to. Default: none.
+	Uploads string `json:"uploads"`
 }
 
 func loadConfig(path string) (config, error) {
@@ -53,6 +56,9 @@ func loadConfig(path string) (config, error) {
 	}
 	if len(c.Roots) == 0 {
 		return c, errors.New("config has no roots")
+	}
+	if c.Uploads != "" && !slices.ContainsFunc(c.Roots, func(r library.Root) bool { return r.Name == c.Uploads }) {
+		return c, fmt.Errorf("uploads: there's no root named %q", c.Uploads)
 	}
 	if c.PublicURL == "" {
 		c.PublicURL = "http://" + c.Listen
@@ -113,6 +119,12 @@ func main() {
 		log.Printf("saved positions: %v (starting fresh)", err)
 	}
 	api.SetProgress(store)
+
+	if cfg.Uploads != "" {
+		lib.CleanPartials(cfg.Uploads)
+		api.SetUploads(cfg.Uploads)
+		log.Printf("uploads go to %s", cfg.Uploads)
+	}
 
 	srv := &http.Server{
 		Addr:              cfg.Listen,
